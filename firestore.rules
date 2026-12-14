@@ -1,0 +1,102 @@
+rules_version = '2';
+
+// Prototype data model
+// users/{uid}/tasks/{taskId} (all fields required):
+//   title: string, 1–120 characters; dueDate: YYYY-MM-DD string;
+//   assignee: string, 1–64 characters; status: todo/progress/done;
+//   kind: personal/team; createdAt/updatedAt: timestamps.
+// users/{uid}/events/{eventId} (all fields required):
+//   title: string, 1–120 characters; date: YYYY-MM-DD string;
+//   start/end: integer time slots, start 1–10 and end after start through 11;
+//   startTime/endTime: HH:mm strings, endTime later than startTime;
+//   people: list of up to 20 demo member IDs; reply: pending/accepted/declined;
+//   type: purple/blue/peach/green; createdAt/updatedAt: timestamps.
+// The UID is enforced by the document path; users can access only their own data.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isValidDate(value) {
+      return value is string && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidTime(value) {
+      return value is string && value.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll([
+          'title', 'dueDate', 'assignee', 'status', 'kind', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'dueDate', 'assignee', 'status', 'kind', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 120
+        && isValidDate(data.dueDate)
+        && data.assignee is string && data.assignee.size() > 0 && data.assignee.size() <= 64
+        && data.status in ['todo', 'progress', 'done']
+        && data.kind in ['personal', 'team']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll([
+          'title', 'date', 'start', 'end', 'startTime', 'endTime', 'people',
+          'reply', 'type', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'date', 'start', 'end', 'startTime', 'endTime', 'people',
+          'reply', 'type', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 120
+        && isValidDate(data.date)
+        && data.start is int && data.start >= 1 && data.start <= 10
+        && data.end is int && data.end > data.start && data.end <= 11
+        && isValidTime(data.startTime) && isValidTime(data.endTime)
+        && data.endTime > data.startTime
+        && data.people is list && data.people.size() <= 20
+        && data.people.hasOnly(['me', 'qing', 'han', 'zhe'])
+        && data.reply in ['pending', 'accepted', 'declined']
+        && data.type in ['purple', 'blue', 'peach', 'green']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{uid}/tasks/{taskId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && isValidTask(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isOwner(uid)
+        && isValidTask(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(uid);
+    }
+
+    match /users/{uid}/events/{eventId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && isValidEvent(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isOwner(uid)
+        && isValidEvent(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(uid);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
